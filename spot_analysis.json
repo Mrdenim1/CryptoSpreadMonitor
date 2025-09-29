@@ -44,5 +44,97 @@
       "cheaper_exchange": "Binance P2P",
       "arbitrage_potential": true
     }
+  },
+  {
+    "timestamp": "2025-09-29T16:17:57.517362",
+    "asset": "USDT",
+    "fiat": "PEN",
+    "spot_price": 3.8388,
+    "premiums": {
+      "binance_p2p": {
+        "avg_price": 3.85445,
+        "premium_percent": 0.408,
+        "status": "Near Spot"
+      },
+      "okx_p2p": {
+        "avg_price": 3.914,
+        "premium_percent": 1.959,
+        "status": "Moderate Premium"
+      }
+    },
+    "comparison": {
+      "difference": 1.551,
+      "cheaper_exchange": "Binance P2P",
+      "arbitrage_potential": true
+    }
+  },
+  {
+    "timestamp": "2025-09-29T16:18:32.937147",
+    "asset": "USDT",
+    "fiat": "PEN",
+    "spot_price": 3.8664,
+    "premiums": {
+      "binance_p2p": {
+        "avg_price": 3.8638500000000002,
+        "premium_percent": -0.066,
+        "status": "Near Spot"
+      },
+      "okx_p2p": {
+        "avg_price": 3.9137000000000004,
+        "premium_percent": 1.223,
+        "status": "Moderate Premium"
+      }
+    },
+    "comparison": {
+      "difference": 1.289,
+      "cheaper_exchange": "Binance P2P",
+      "arbitrage_potential": true
+    }
+  },
+  {
+    "timestamp": "2025-09-29T16:18:52.046571",
+    "asset": "USDT",
+    "fiat": "PEN",
+    "spot_price": 3.8456,
+    "premiums": {
+      "binance_p2p": {
+        "avg_price": 3.8808,
+        "premium_percent": 0.915,
+        "status": "Moderate Premium"
+      },
+      "okx_p2p": {
+        "avg_price": 3.9439,
+        "premium_percent": 2.556,
+        "status": "High Premium"
+      }
+    },
+    "comparison": {
+      "difference": 1.641,
+      "cheaper_exchange": "Binance P2P",
+      "arbitrage_potential": true
+    }
+  },
+  {
+    "timestamp": "2025-09-29T16:18:59.296806",
+    "asset": "USDT",
+    "fiat": "PEN",
+    "spot_price": 3.8531,
+    "premiums": {
+      "binance_p2p": {
+        "avg_price": 3.88025,
+        "premium_percent": 0.705,
+        "status": "Moderate Premium"
+      },
+      "okx_p2p": {
+        "avg_price": 3.89965,
+        "premium_percent": 1.208,
+        "status": "Moderate Premium"
+      }
+    },
+    "comparison": {
+      "difference": 0.503,
+      "cheaper_exchange": "Binance P2P",
+      "arbitrage_potential": true
+    }
   }
 ]
