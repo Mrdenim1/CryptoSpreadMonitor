@@ -1,0 +1,37 @@
+Quiero que modifiques mi aplicación en app.py que usa Streamlit para monitorear spreads en Binance y OKX. Actualmente el archivo usa st_autorefresh(interval=5000) para refrescar la interfaz cada 5 segundos, pero esto se implementó como parche para que funcionara el autoescaneo de 30 segundos.
+
+Necesito que configures el envío de alertas a Telegram de la siguiente manera:
+
+Token y Chat ID directos:
+En la sección de configuración de Telegram, debo poder insertar el bot token y el chat id de manera simple (como ya está, pero funcional para el envío directo de mensajes).
+
+Envío de alertas:
+
+Luego del primer escaneo, si se detecta un spread válido (con una oferta de compra X y una de venta Y), se debe enviar al Telegram:
+• % de spread
+• Precio de compra y de venta
+• Trader comprador y vendedor
+• Enlace a las páginas de cada oferta
+En los siguientes escaneos, si el spread y las mismas ofertas (compra y venta) se mantienen iguales, no se debe enviar mensaje repetido. Solo se enviará uno nuevo cuando cambien los valores (nuevo spread o nueva combinación de ofertas).
+
+Control de alertas (sin detener escaneo):
+
+Agregar botones en la interfaz:
+• Iniciar envío de alertas
+• Detener envío de alertas
+
+Importante: estos botones no deben detener el escaneo en tiempo real de la app, solo controlan el envío hacia Telegram.
+
+Descarga de gráficos:
+En la sección de gráficos, agregar un botón que permita descargar las visualizaciones generadas para los últimos 6h, 12h, 24h o 48h, en formato imagen o PDF.
+
+Eliminar el refresco forzado de 5 segundos:
+El escaneo automático debe funcionar únicamente con la lógica de intervalos ya definida (30s, 1m, 2m, etc.)
+
+No debe depender de st_autorefresh.
+En resumen:
+El escaneo automático sigue igual (cada 30 segundos por defecto).
+El refresco cada 5s se elimina.
+El bot de Telegram envía alertas solo cuando hay cambios.
+Se pueden activar/desactivar alertas con botones independientes.
+Se puede descargar gráficos históricos en diferentes rangos de tiempo.
