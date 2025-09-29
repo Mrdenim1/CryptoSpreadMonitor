@@ -3,9 +3,9 @@
     "2025-09-29": {
       "scans": 1,
       "alerts": 0,
-      "opportunities": 2,
+      "opportunities": 4,
       "markets": "{'OKX P2P', 'Binance P2P'}",
-      "best_spread": 6.8894
+      "best_spread": 7.1681
     }
   },
   "weekly_stats": {},
@@ -13,10 +13,10 @@
   "total_stats": {
     "total_scans": 1,
     "total_alerts": 0,
-    "total_opportunities": 2,
-    "best_spread_ever": 6.8894,
+    "total_opportunities": 4,
+    "best_spread_ever": 7.1681,
     "first_scan_date": "2025-09-29T16:13:51.591335",
-    "best_spread_date": "2025-09-29T16:15:08.313723",
-    "best_spread_market": "Binance P2P"
+    "best_spread_date": "2025-09-29T16:16:40.714187",
+    "best_spread_market": "OKX P2P"
   }
 }
