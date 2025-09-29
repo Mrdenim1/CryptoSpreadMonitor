@@ -1,0 +1,28 @@
+{
+  "tracked_offers": {
+    "5fdcd09cf105d7b9cbea0e6103f63e1e": {
+      "signature": "5fdcd09cf105d7b9cbea0e6103f63e1e",
+      "last_seen": "2025-09-29T16:15:08.314709",
+      "spread_percentage": -3.9636,
+      "market": "OKX P2P",
+      "asset": "USDT",
+      "fiat": "PEN",
+      "buy_trader": "OKXTrader893",
+      "sell_trader": "OKXTrader196",
+      "buy_price": 4.0166,
+      "sell_price": 3.8574,
+      "times_seen": 1
+    }
+  },
+  "offer_history": [
+    {
+      "timestamp": "2025-09-29T16:15:08.314709",
+      "signature": "5fdcd09cf105d7b9cbea0e6103f63e1e",
+      "action": "recorded",
+      "spread_percentage": -3.9636,
+      "market": "OKX P2P",
+      "is_duplicate": false
+    }
+  ],
+  "last_updated": "2025-09-29T16:15:08.314759"
+}

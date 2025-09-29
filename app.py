@@ -71,7 +71,7 @@ def initialize_session_state():
         st.session_state.scanning_active = False
         st.session_state.last_scan_time = None
         st.session_state.scan_interval = 30  # Default 30 seconds
-        st.session_state.last_auto_scan = datetime.now()
+        st.session_state.last_auto_scan = None  # Start with None to show "Never" initially
         
         # Alert state
         st.session_state.alerts_enabled = False
@@ -90,6 +90,14 @@ def initialize_session_state():
         st.session_state.telegram_configured = False
         st.session_state.telegram_notifier = None
         st.session_state.telegram_bot = None
+        st.session_state.bot_thread_active = False
+        st.session_state.bot_thread = None
+        st.session_state.bot_stop_event = None  # Threading event for clean shutdown
+        
+        # Thread-safe imports
+        import threading
+        import queue
+        st.session_state.bot_message_queue = queue.Queue()  # Thread-safe message queue
         
         st.session_state.initialized = True
 
@@ -100,6 +108,11 @@ def handle_auto_scanning():
         return
         
     current_time = datetime.now()
+    
+    # Initialize last_auto_scan if None (first run)
+    if st.session_state.last_auto_scan is None:
+        st.session_state.last_auto_scan = current_time - timedelta(seconds=st.session_state.scan_interval)
+    
     time_since_last = (current_time - st.session_state.last_auto_scan).total_seconds()
     
     # Only scan when interval has passed
@@ -334,6 +347,154 @@ st.set_page_config(
 # Handle auto-scanning with proper timing control
 handle_auto_scanning()
 
+# Process bot messages if bot is active (MAIN THREAD ONLY - GUARANTEED THREAD SAFETY)
+if st.session_state.get('bot_thread_active', False) and st.session_state.telegram_bot:
+    try:
+        import queue
+        messages_processed = 0
+        while not st.session_state.bot_message_queue.empty() and messages_processed < 10:
+            message = st.session_state.bot_message_queue.get(block=False)
+            messages_processed += 1
+            
+            # Process command and get result/intent - NO session_state access in handlers
+            result = st.session_state.telegram_bot.process_message(message)
+            
+            if isinstance(result, dict) and 'command' in result:
+                # Handle command intent (ALL session_state changes in main thread only)
+                response_text = None
+                
+                if result['command'] == 'trigger_scan':
+                    st.session_state.last_auto_scan = datetime.now() - timedelta(seconds=st.session_state.scan_interval + 1)
+                    response_text = result.get('response')
+                    
+                elif result['command'] == 'enable_alerts':
+                    st.session_state.alerts_enabled = True
+                    st.session_state.telegram_alerts_active = True
+                    response_text = result.get('response')
+                    
+                elif result['command'] == 'disable_alerts':
+                    st.session_state.alerts_enabled = False
+                    st.session_state.telegram_alerts_active = False
+                    response_text = result.get('response')
+                    
+                elif result['command'] == 'change_pair':
+                    st.session_state.selected_asset = result['asset']
+                    st.session_state.selected_fiat = result['fiat']
+                    st.session_state.last_auto_scan = None
+                    response_text = result.get('response')
+                    
+                elif result['command'] == 'get_status':
+                    # Generate status with current session state
+                    scanning_status = "🟢 Active" if st.session_state.scanning_active else "🔴 Stopped"
+                    alerts_status = "🔔 Enabled" if (st.session_state.telegram_alerts_active and st.session_state.alerts_enabled) else "🔕 Disabled"
+                    current_pair = f"{st.session_state.selected_asset}/{st.session_state.selected_fiat}"
+                    
+                    if st.session_state.last_auto_scan:
+                        time_diff = (datetime.now() - st.session_state.last_auto_scan).total_seconds()
+                        if time_diff < 60:
+                            last_scan_text = f"{int(time_diff)} seconds ago"
+                        elif time_diff < 3600:
+                            last_scan_text = f"{int(time_diff/60)} minutes ago"
+                        else:
+                            last_scan_text = f"{int(time_diff/3600)} hours ago"
+                    else:
+                        last_scan_text = "Never"
+                    
+                    response_text = result['response_template'].format(
+                        scanning_status=scanning_status,
+                        scan_interval=st.session_state.scan_interval,
+                        alerts_status=alerts_status,
+                        current_pair=current_pair,
+                        last_scan_text=last_scan_text
+                    )
+                    
+                elif result['command'] == 'get_settings':
+                    current_pair = f"{st.session_state.selected_asset}/{st.session_state.selected_fiat}"
+                    scanning_status = '✅ Enabled' if st.session_state.scanning_active else '❌ Disabled'
+                    telegram_status = '✅ Enabled' if st.session_state.telegram_alerts_active else '❌ Disabled'
+                    
+                    response_text = result['response_template'].format(
+                        current_pair=current_pair,
+                        scan_interval=st.session_state.scan_interval,
+                        scanning_status=scanning_status,
+                        telegram_status=telegram_status,
+                        min_threshold=st.session_state.alert_threshold_min,
+                        max_threshold=st.session_state.alert_threshold_max
+                    )
+                    
+                elif result['command'] == 'get_best_spreads':
+                    current_data = st.session_state.data_manager.get_latest_data()
+                    
+                    if not current_data:
+                        spreads_data = "🔍 No spread data available yet.\n💡 Use /scan to trigger a market scan first."
+                    else:
+                        spreads_data = ""
+                        for market, data in current_data.items():
+                            if data and 'spread_percentage' in data:
+                                spread_pct = data['spread_percentage']
+                                buy_offer = data.get('buy_offer', {})
+                                sell_offer = data.get('sell_offer', {})
+                                buy_price = buy_offer.get('price', 'N/A')
+                                sell_price = sell_offer.get('price', 'N/A')
+                                buy_trader = str(buy_offer.get('trader', 'Unknown'))[:10] + "..."
+                                sell_trader = str(sell_offer.get('trader', 'Unknown'))[:10] + "..."
+                                
+                                spreads_data += f"""🔸 <b>{market.replace('_', ' ').title()}:</b>
+📈 Spread: {spread_pct:.2f}%
+💵 Buy: {buy_price} | Sell: {sell_price}
+👤 Traders: {buy_trader} | {sell_trader}
+
+"""
+                    
+                    response_text = result['response_template'].format(
+                        spreads_data=spreads_data,
+                        timestamp=datetime.now().strftime('%H:%M:%S')
+                    )
+                    
+                elif result['command'] == 'get_statistics':
+                    stats = st.session_state.performance_tracker.get_performance_summary()
+                    
+                    if stats:
+                        total_scans = stats.get('total_scans', 0)
+                        avg_spread = stats.get('average_spread', 0)
+                        max_spread = stats.get('max_spread', 0)
+                    else:
+                        total_scans = 0
+                        avg_spread = 0
+                        max_spread = 0
+                    
+                    alert_count = len(st.session_state.alert_history)
+                    scanning_status = 'Active' if st.session_state.scanning_active else 'Inactive'
+                    alert_system_status = 'Online' if st.session_state.telegram_alerts_active else 'Offline'
+                    
+                    if st.session_state.last_auto_scan:
+                        time_diff = (datetime.now() - st.session_state.last_auto_scan).total_seconds()
+                        last_scan_text = f"{int(time_diff)}s ago"
+                    else:
+                        last_scan_text = "Never"
+                    
+                    response_text = result['response_template'].format(
+                        total_scans=total_scans,
+                        avg_spread=f"{avg_spread:.2f}",
+                        max_spread=f"{max_spread:.2f}",
+                        alert_count=alert_count,
+                        scanning_status=scanning_status,
+                        last_scan_text=last_scan_text,
+                        alert_system_status=alert_system_status
+                    )
+                
+                # Send response if we have one
+                if response_text:
+                    st.session_state.telegram_bot.send_response(st.session_state.telegram_chat_id, response_text)
+            else:
+                # Simple text response (for commands like /help, /start)
+                response_text = result
+                if response_text:
+                    st.session_state.telegram_bot.send_response(st.session_state.telegram_chat_id, response_text)
+                    
+    except Exception as e:
+        pass  # Silent fail to not disrupt main UI
+
 # Main title
 current_pair = f"{st.session_state.selected_asset}/{st.session_state.selected_fiat}"
 st.title(f"💰 Enhanced P2P Cross Monitor v2 - {current_pair}")
@@ -397,7 +558,7 @@ with st.sidebar:
     with scanning_col1:
         if st.button("🚀 Start Scanning", disabled=st.session_state.scanning_active):
             st.session_state.scanning_active = True
-            st.session_state.last_auto_scan = datetime.now()
+            st.session_state.last_auto_scan = None  # Trigger immediate first scan
             st.success("✅ Continuous scanning started!")
             st.rerun()
     
@@ -993,6 +1154,241 @@ with tab3:
                         if test_result.get('success', False):
                             st.session_state.telegram_configured = True
                             st.success("✅ Telegram services initialized and tested successfully!")
+                            
+                            # Start bot command monitoring
+                            if not st.session_state.bot_thread_active:
+                                if st.button("🤖 Start Bot Commands", help="Enable bot to receive and respond to Telegram commands"):
+                                    try:
+                                        import threading
+                                        import time
+                                        import queue
+                                        
+                                        def bot_monitor(stop_event, message_queue, bot_token, chat_id):
+                                            """Completely thread-safe bot monitoring function"""
+                                            last_update_id = 0
+                                            base_url = f"https://api.telegram.org/bot{bot_token}"
+                                            
+                                            while not stop_event.is_set():
+                                                try:
+                                                    # Get updates with proper offset - no session_state access
+                                                    url = f"{base_url}/getUpdates"
+                                                    params = {
+                                                        'offset': last_update_id + 1,
+                                                        'timeout': 10
+                                                    }
+                                                    
+                                                    import requests
+                                                    response = requests.get(url, params=params, timeout=15)
+                                                    
+                                                    if response.status_code == 200:
+                                                        updates = response.json()
+                                                        
+                                                        if updates.get('ok') and updates.get('result'):
+                                                            for update in updates['result']:
+                                                                last_update_id = update['update_id']
+                                                                
+                                                                if 'message' in update:
+                                                                    message = update['message']
+                                                                    msg_chat_id = str(message['chat']['id'])
+                                                                    
+                                                                    if msg_chat_id == chat_id:
+                                                                        # Put message in queue for main thread to process
+                                                                        try:
+                                                                            message_queue.put(message, block=False)
+                                                                        except queue.Full:
+                                                                            pass  # Skip if queue full
+                                                    
+                                                    # Check for stop more frequently
+                                                    if stop_event.wait(2):
+                                                        break
+                                                        
+                                                except Exception as e:
+                                                    print(f"Bot monitoring error: {e}")
+                                                    if stop_event.wait(5):
+                                                        break
+                                        
+                                        # Create stop event and start thread
+                                        if not st.session_state.get('bot_thread') or not st.session_state.bot_thread.is_alive():
+                                            st.session_state.bot_stop_event = threading.Event()
+                                            st.session_state.bot_thread_active = True
+                                            
+                                            st.session_state.bot_thread = threading.Thread(
+                                                target=bot_monitor,
+                                                args=(st.session_state.bot_stop_event, st.session_state.bot_message_queue, bot_token, chat_id),
+                                                daemon=True
+                                            )
+                                            st.session_state.bot_thread.start()
+                                            st.success("🤖 Bot command monitoring started!")
+                                        
+                                    except Exception as e:
+                                        st.error(f"❌ Failed to start bot monitoring: {str(e)}")
+                                    
+                            if st.session_state.bot_thread_active:
+                                if st.button("🛑 Stop Bot Commands", help="Disable bot command monitoring"):
+                                    # Clean shutdown
+                                    if st.session_state.bot_stop_event:
+                                        st.session_state.bot_stop_event.set()
+                                    st.session_state.bot_thread_active = False
+                                    st.success("🛑 Bot command monitoring stopped!")
+                                    st.rerun()
+                                    
+                                st.info("🤖 Bot is actively monitoring for commands")
+                                
+                                # Process messages from queue (main thread only) - COMPLETELY THREAD SAFE
+                                try:
+                                    messages_processed = 0
+                                    while not st.session_state.bot_message_queue.empty() and messages_processed < 10:  # Limit per cycle
+                                        message = st.session_state.bot_message_queue.get(block=False)
+                                        messages_processed += 1
+                                        
+                                        if st.session_state.telegram_bot:
+                                            # Process command and get result/intent - NO session_state access in handlers
+                                            result = st.session_state.telegram_bot.process_message(message)
+                                            
+                                            if isinstance(result, dict) and 'command' in result:
+                                                # Handle command intent (ALL session_state changes in main thread only)
+                                                response_text = None
+                                                
+                                                if result['command'] == 'trigger_scan':
+                                                    st.session_state.last_auto_scan = datetime.now() - timedelta(seconds=st.session_state.scan_interval + 1)
+                                                    response_text = result.get('response')
+                                                    
+                                                elif result['command'] == 'enable_alerts':
+                                                    st.session_state.alerts_enabled = True
+                                                    st.session_state.telegram_alerts_active = True
+                                                    response_text = result.get('response')
+                                                    
+                                                elif result['command'] == 'disable_alerts':
+                                                    st.session_state.alerts_enabled = False
+                                                    st.session_state.telegram_alerts_active = False
+                                                    response_text = result.get('response')
+                                                    
+                                                elif result['command'] == 'change_pair':
+                                                    st.session_state.selected_asset = result['asset']
+                                                    st.session_state.selected_fiat = result['fiat']
+                                                    st.session_state.last_auto_scan = None  # Trigger immediate scan
+                                                    response_text = result.get('response')
+                                                    
+                                                elif result['command'] == 'get_status':
+                                                    # Generate status response with current session state (main thread only)
+                                                    scanning_status = "🟢 Active" if st.session_state.scanning_active else "🔴 Stopped"
+                                                    alerts_status = "🔔 Enabled" if (st.session_state.telegram_alerts_active and st.session_state.alerts_enabled) else "🔕 Disabled"
+                                                    current_pair = f"{st.session_state.selected_asset}/{st.session_state.selected_fiat}"
+                                                    
+                                                    # Calculate time since last scan
+                                                    if st.session_state.last_auto_scan:
+                                                        time_diff = (datetime.now() - st.session_state.last_auto_scan).total_seconds()
+                                                        if time_diff < 60:
+                                                            last_scan_text = f"{int(time_diff)} seconds ago"
+                                                        elif time_diff < 3600:
+                                                            last_scan_text = f"{int(time_diff/60)} minutes ago"
+                                                        else:
+                                                            last_scan_text = f"{int(time_diff/3600)} hours ago"
+                                                    else:
+                                                        last_scan_text = "Never"
+                                                    
+                                                    response_text = result['response_template'].format(
+                                                        scanning_status=scanning_status,
+                                                        scan_interval=st.session_state.scan_interval,
+                                                        alerts_status=alerts_status,
+                                                        current_pair=current_pair,
+                                                        last_scan_text=last_scan_text
+                                                    )
+                                                    
+                                                elif result['command'] == 'get_settings':
+                                                    # Generate settings response with current session state (main thread only)
+                                                    current_pair = f"{st.session_state.selected_asset}/{st.session_state.selected_fiat}"
+                                                    scanning_status = '✅ Enabled' if st.session_state.scanning_active else '❌ Disabled'
+                                                    telegram_status = '✅ Enabled' if st.session_state.telegram_alerts_active else '❌ Disabled'
+                                                    
+                                                    response_text = result['response_template'].format(
+                                                        current_pair=current_pair,
+                                                        scan_interval=st.session_state.scan_interval,
+                                                        scanning_status=scanning_status,
+                                                        telegram_status=telegram_status,
+                                                        min_threshold=st.session_state.alert_threshold_min,
+                                                        max_threshold=st.session_state.alert_threshold_max
+                                                    )
+                                                    
+                                                elif result['command'] == 'get_best_spreads':
+                                                    # Generate spreads response with current data (main thread only)
+                                                    current_data = st.session_state.data_manager.get_latest_data()
+                                                    
+                                                    if not current_data:
+                                                        spreads_data = """📊 <b>NO CURRENT DATA</b>
+
+🔍 No spread data available yet.
+💡 Use /scan to trigger a market scan first."""
+                                                    else:
+                                                        spreads_data = ""
+                                                        for market, data in current_data.items():
+                                                            if data and 'spread_percentage' in data:
+                                                                spread_pct = data['spread_percentage']
+                                                                buy_offer = data.get('buy_offer', {})
+                                                                sell_offer = data.get('sell_offer', {})
+                                                                buy_price = buy_offer.get('price', 'N/A')
+                                                                sell_price = sell_offer.get('price', 'N/A')
+                                                                buy_trader = str(buy_offer.get('trader', 'Unknown'))[:10] + "..."
+                                                                sell_trader = str(sell_offer.get('trader', 'Unknown'))[:10] + "..."
+                                                                
+                                                                spreads_data += f"""🔸 <b>{market.replace('_', ' ').title()}:</b>
+📈 Spread: {spread_pct:.2f}%
+💵 Buy: {buy_price} | Sell: {sell_price}
+👤 Traders: {buy_trader} | {sell_trader}
+
+"""
+                                                    
+                                                    response_text = result['response_template'].format(
+                                                        spreads_data=spreads_data,
+                                                        timestamp=datetime.now().strftime('%H:%M:%S')
+                                                    )
+                                                    
+                                                elif result['command'] == 'get_statistics':
+                                                    # Generate statistics response with current data (main thread only)
+                                                    stats = st.session_state.performance_tracker.get_performance_summary()
+                                                    
+                                                    if stats:
+                                                        total_scans = stats.get('total_scans', 0)
+                                                        avg_spread = stats.get('average_spread', 0)
+                                                        max_spread = stats.get('max_spread', 0)
+                                                    else:
+                                                        total_scans = 0
+                                                        avg_spread = 0
+                                                        max_spread = 0
+                                                    
+                                                    alert_count = len(st.session_state.alert_history)
+                                                    scanning_status = 'Active' if st.session_state.scanning_active else 'Inactive'
+                                                    alert_system_status = 'Online' if st.session_state.telegram_alerts_active else 'Offline'
+                                                    
+                                                    if st.session_state.last_auto_scan:
+                                                        time_diff = (datetime.now() - st.session_state.last_auto_scan).total_seconds()
+                                                        last_scan_text = f"{int(time_diff)}s ago"
+                                                    else:
+                                                        last_scan_text = "Never"
+                                                    
+                                                    response_text = result['response_template'].format(
+                                                        total_scans=total_scans,
+                                                        avg_spread=f"{avg_spread:.2f}",
+                                                        max_spread=f"{max_spread:.2f}",
+                                                        alert_count=alert_count,
+                                                        scanning_status=scanning_status,
+                                                        last_scan_text=last_scan_text,
+                                                        alert_system_status=alert_system_status
+                                                    )
+                                                
+                                                # Send response if we have one
+                                                if response_text:
+                                                    st.session_state.telegram_bot.send_response(st.session_state.telegram_chat_id, response_text)
+                                            else:
+                                                # Simple text response (for commands like /help, /start)
+                                                response_text = result
+                                                if response_text:
+                                                    st.session_state.telegram_bot.send_response(st.session_state.telegram_chat_id, response_text)
+                                                    
+                                except queue.Empty:
+                                    pass
+                                except Exception as e:
+                                    st.error(f"Message processing error: {e}")
                         else:
                             st.session_state.telegram_configured = False
                             st.session_state.alert_manager = None

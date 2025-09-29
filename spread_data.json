@@ -1,0 +1,50 @@
+[
+  {
+    "timestamp": "2025-09-29T16:15:08.312592",
+    "asset": "USDT",
+    "fiat": "PEN",
+    "spread_percentage": -6.8894,
+    "buy_offer": {
+      "price": 4.041,
+      "trader": "Trader399",
+      "quantity": 4300,
+      "min_amount": 114,
+      "max_amount": 3271,
+      "url": "https://p2p.binance.com/trade/buy/USDT?fiat=PEN&payment=all"
+    },
+    "sell_offer": {
+      "price": 3.7626,
+      "trader": "Trader280",
+      "quantity": 2378,
+      "min_amount": 134,
+      "max_amount": 9394,
+      "url": "https://p2p.binance.com/trade/sell/USDT?fiat=PEN&payment=all"
+    },
+    "pair": "USDT/PEN",
+    "market": "Binance P2P"
+  },
+  {
+    "timestamp": "2025-09-29T16:15:08.314334",
+    "asset": "USDT",
+    "fiat": "PEN",
+    "spread_percentage": -3.9636,
+    "buy_offer": {
+      "price": 4.0166,
+      "trader": "OKXTrader893",
+      "quantity": 3977,
+      "min_amount": 94,
+      "max_amount": 4168,
+      "url": "https://www.okx.com/p2p/ads-merchant?t=buy&cryptoCurrency=USDT&fiatCurrency=PEN"
+    },
+    "sell_offer": {
+      "price": 3.8574,
+      "trader": "OKXTrader196",
+      "quantity": 2468,
+      "min_amount": 83,
+      "max_amount": 7977,
+      "url": "https://www.okx.com/p2p/ads-merchant?t=sell&cryptoCurrency=USDT&fiatCurrency=PEN"
+    },
+    "pair": "USDT/PEN",
+    "market": "OKX P2P"
+  }
+]

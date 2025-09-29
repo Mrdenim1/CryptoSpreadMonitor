@@ -1,0 +1,25 @@
+[
+  {
+    "timestamp": "2025-09-29T16:15:08.315943",
+    "asset": "USDT",
+    "fiat": "PEN",
+    "spot_price": 3.8728,
+    "premiums": {
+      "binance_p2p": {
+        "avg_price": 3.9018,
+        "premium_percent": 0.749,
+        "status": "Moderate Premium"
+      },
+      "okx_p2p": {
+        "avg_price": 3.9370000000000003,
+        "premium_percent": 1.658,
+        "status": "Moderate Premium"
+      }
+    },
+    "comparison": {
+      "difference": 0.909,
+      "cheaper_exchange": "Binance P2P",
+      "arbitrage_potential": true
+    }
+  }
+]

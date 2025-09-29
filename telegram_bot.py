@@ -1,7 +1,7 @@
 import os
 import json
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, Any, Optional
 import requests
 from telegram_notifications import TelegramNotifier
@@ -14,6 +14,8 @@ class TelegramBot:
         self.chat_id = chat_id
         self.base_url = f"https://api.telegram.org/bot{self.bot_token}"
         self.notifier = TelegramNotifier(bot_token, chat_id)
+        self.last_update_id = 0
+        
         self.commands = {
             '/start': self.cmd_start,
             '/help': self.cmd_help,
@@ -26,7 +28,6 @@ class TelegramBot:
             '/stats': self.cmd_stats,
             '/pair': self.cmd_pair
         }
-        self.last_update_id = 0
         
     def cmd_start(self, message: Dict) -> str:
         """Start command handler"""
@@ -75,68 +76,66 @@ class TelegramBot:
 🔔 <i>Alerts will be sent automatically when new opportunities are detected!</i>"""
 
     def cmd_status(self, message: Dict) -> str:
-        """Status command handler"""
-        # This would interface with the main app's session state
-        return """📊 <b>P2P MONITOR STATUS</b>
+        """Status command handler - returns intent for main thread to process"""
+        return {
+            'command': 'get_status',
+            'response_template': """📊 <b>P2P MONITOR STATUS</b>
 
-🔍 <b>Scanning:</b> 🟢 Active (every 30s)
-🚨 <b>Alerts:</b> 🔔 Enabled
-📈 <b>Current Pair:</b> USDT/PEN
-⏱️ <b>Last Scan:</b> 2 minutes ago
+🔍 <b>Scanning:</b> {scanning_status} (every {scan_interval}s)
+🚨 <b>Alerts:</b> {alerts_status}
+📈 <b>Current Pair:</b> {current_pair}
+⏱️ <b>Last Scan:</b> {last_scan_text}
 
 🎯 <b>System Health:</b> ✅ All systems operational
 
 💡 Use /scan to trigger immediate scan or /best to see current opportunities."""
+        }
 
     def cmd_scan(self, message: Dict) -> str:
-        """Scan command handler"""
-        # This would trigger a scan in the main app
-        return """🔍 <b>Market Scan Initiated!</b>
+        """Scan command handler that returns scan request (processed by main thread)"""
+        # This now returns a command intent instead of directly modifying session_state
+        return {
+            'command': 'trigger_scan',
+            'response': """🔍 <b>Market Scan Initiated!</b>
 
 ⚡ Scanning Binance P2P...
 ⚡ Scanning OKX P2P...
 ⚡ Analyzing cross-market opportunities...
 
-✅ <b>Scan Complete!</b>
+✅ <b>Scan triggered successfully!</b>
 
-📊 Results will be displayed in the dashboard. Use /best to see current top opportunities.
+📊 Check dashboard for updated results or use /best to see opportunities.
 
 🔔 Any significant spreads will trigger automatic alerts."""
+        }
 
     def cmd_best(self, message: Dict) -> str:
-        """Best spreads command handler"""
-        # This would get current best spreads from the app
-        return """🏆 <b>CURRENT BEST SPREADS</b>
+        """Best spreads command handler - returns intent for main thread to process"""
+        return {
+            'command': 'get_best_spreads',
+            'response_template': """🏆 <b>CURRENT BEST SPREADS</b>
 
-🔸 <b>Binance P2P:</b>
-📈 Spread: 2.45%
-💵 Buy: PEN 3.8520 | Sell: PEN 3.9465
-👤 Traders: User123... | User456...
+{spreads_data}
 
-🔸 <b>OKX P2P:</b>
-📈 Spread: 1.87%
-💵 Buy: PEN 3.8580 | Sell: PEN 3.9305
-👤 Traders: Trader789... | Trader012...
-
-🔄 <b>Cross-Market:</b>
-💰 Best opportunity: Buy OKX → Sell Binance (0.89% profit)
-
-⏰ <i>Last updated: Just now</i>
+⏰ <i>Last updated: {timestamp}</i>
 🔍 Use /scan to refresh data"""
+        }
 
     def cmd_settings(self, message: Dict) -> str:
-        """Settings command handler"""
-        return """⚙️ <b>CURRENT SETTINGS</b>
+        """Settings command handler - returns intent for main thread to process"""
+        return {
+            'command': 'get_settings',
+            'response_template': """⚙️ <b>CURRENT SETTINGS</b>
 
 🎯 <b>Monitoring:</b>
-• Pair: USDT/PEN
-• Scan Interval: 30 seconds
-• Auto-scanning: ✅ Enabled
+• Pair: {current_pair}
+• Scan Interval: {scan_interval} seconds
+• Auto-scanning: {scanning_status}
 
 🚨 <b>Alerts:</b>
-• Telegram Alerts: ✅ Enabled
-• Min Spread: 1.0%
-• Max Spread: 5.0%
+• Telegram Alerts: {telegram_status}
+• Min Spread: {min_threshold}%
+• Max Spread: {max_threshold}%
 • Alert Cooldown: 5 minutes
 
 🔔 <b>Smart Features:</b>
@@ -144,11 +143,13 @@ class TelegramBot:
 • Cross-market Analysis: ✅ Active
 
 💡 Use dashboard to modify these settings."""
+        }
 
     def cmd_alerts_on(self, message: Dict) -> str:
-        """Enable alerts command handler"""
-        # This would enable alerts in the main app
-        return """🔔 <b>TELEGRAM ALERTS ENABLED!</b>
+        """Enable alerts command handler - returns intent for main thread"""
+        return {
+            'command': 'enable_alerts',
+            'response': """🔔 <b>TELEGRAM ALERTS ENABLED!</b>
 
 ✅ You will now receive alerts for:
 • New spread opportunities above 1.0%
@@ -160,11 +161,13 @@ class TelegramBot:
 • Only new opportunities trigger alerts
 
 🔕 Use /alerts_off to disable notifications"""
+        }
 
     def cmd_alerts_off(self, message: Dict) -> str:
-        """Disable alerts command handler"""
-        # This would disable alerts in the main app
-        return """🔕 <b>TELEGRAM ALERTS DISABLED!</b>
+        """Disable alerts command handler - returns intent for main thread"""
+        return {
+            'command': 'disable_alerts',
+            'response': """🔕 <b>TELEGRAM ALERTS DISABLED!</b>
 
 ⏸️ Alert notifications are now OFF
 🔍 Monitoring continues in background
@@ -172,31 +175,35 @@ class TelegramBot:
 
 🔔 Use /alerts_on to re-enable notifications
 📱 You can still use commands to check status"""
+        }
 
     def cmd_stats(self, message: Dict) -> str:
-        """Statistics command handler"""
-        return """📊 <b>PERFORMANCE STATISTICS</b>
+        """Statistics command handler - returns intent for main thread to process"""
+        return {
+            'command': 'get_statistics',
+            'response_template': """📊 <b>PERFORMANCE STATISTICS</b>
 
-📈 <b>Last 24 Hours:</b>
-• Total Opportunities: 47
-• Average Spread: 1.34%
-• Maximum Spread: 4.21%
-• Alerts Sent: 12
+📈 <b>Session Data:</b>
+• Total Scans: {total_scans}
+• Average Spread: {avg_spread}%
+• Maximum Spread: {max_spread}%
+• Alerts Sent: {alert_count}
 
 🎯 <b>Quality Breakdown:</b>
-• 🔥 Excellent (>2%): 8 opportunities
-• ⭐ Good (1-2%): 23 opportunities
-• ✅ Fair (0.5-1%): 16 opportunities
+• 🔥 Excellent (>2%): Available on dashboard
+• ⭐ Good (1-2%): Available on dashboard  
+• ✅ Fair (0.5-1%): Available on dashboard
 
 ⚡ <b>System Performance:</b>
-• Uptime: 98.7%
-• Scan Success Rate: 99.2%
-• Alert Accuracy: 94.8%
+• Scanning: {scanning_status}
+• Last Scan: {last_scan_text}
+• Alert System: {alert_system_status}
 
 🚀 <i>Keep monitoring for more opportunities!</i>"""
+        }
 
     def cmd_pair(self, message: Dict) -> str:
-        """Change pair command handler"""
+        """Change pair command handler - returns intent for main thread"""
         # Parse message for new pair
         text = message.get('text', '').strip()
         parts = text.split()
@@ -217,8 +224,11 @@ class TelegramBot:
         asset = parts[1].upper()
         fiat = parts[2].upper()
         
-        # This would update the pair in the main app
-        return f"""✅ <b>Trading pair updated!</b>
+        return {
+            'command': 'change_pair',
+            'asset': asset,
+            'fiat': fiat,
+            'response': f"""✅ <b>Trading pair updated!</b>
 
 🎯 <b>New monitoring pair:</b> {asset}/{fiat}
 
@@ -226,6 +236,7 @@ class TelegramBot:
 🔔 Alerts will now focus on {asset}/{fiat} opportunities
 
 📊 Use /scan to get immediate data for the new pair."""
+        }
 
     def process_message(self, message: Dict) -> Optional[str]:
         """Process incoming message and return response"""
@@ -300,4 +311,5 @@ class TelegramBot:
                 print(f"Bot error: {e}")
                 
             # Sleep to avoid hitting rate limits
-            asyncio.sleep(1)
+            import time
+            time.sleep(1)
