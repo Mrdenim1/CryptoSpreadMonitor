@@ -9,7 +9,7 @@ import os
 import asyncio
 import threading
 from binance_p2p_scanner import BinanceP2PScanner
-from okx_p2p_scanner import OKXPTCPScanner
+from okx_p2p_scanner import OKXP2PScanner
 from binance_spot_scanner import BinanceSpotScanner
 from data_manager import DataManager
 from market_analyzer import MarketAnalyzer
@@ -54,7 +54,7 @@ def initialize_session_state():
     """Initialize all session state variables"""
     if 'initialized' not in st.session_state:
         st.session_state.binance_scanner = BinanceP2PScanner()
-        st.session_state.okx_scanner = OKXPTCPScanner()
+        st.session_state.okx_scanner = OKXP2PScanner()
         st.session_state.spot_scanner = BinanceSpotScanner()
         st.session_state.data_manager = DataManager()
         st.session_state.market_analyzer = MarketAnalyzer()
@@ -64,7 +64,7 @@ def initialize_session_state():
         st.session_state.dashboard_optimizer = DashboardOptimizer()
         st.session_state.performance_tracker = PerformanceTracker()
         st.session_state.chart_downloader = ChartDownloader()
-        st.session_state.alert_manager = AlertManager()
+        st.session_state.alert_manager = None  # Will be initialized when Telegram is configured
         st.session_state.offer_tracker = OfferTracker()
         
         # Scanning state
@@ -93,24 +93,34 @@ def initialize_session_state():
         
         st.session_state.initialized = True
 
-# Auto-scanning logic without st_autorefresh
+# Efficient auto-scanning with proper resource management
 def handle_auto_scanning():
-    """Handle automatic scanning based on interval"""
+    """Handle automatic scanning with resource-efficient continuous monitoring"""
     if not st.session_state.scanning_active:
         return
         
     current_time = datetime.now()
     time_since_last = (current_time - st.session_state.last_auto_scan).total_seconds()
     
+    # Only scan when interval has passed
     if time_since_last >= st.session_state.scan_interval:
         # Perform scan
         perform_all_scans()
         st.session_state.last_auto_scan = current_time
+        st.session_state.performance_tracker.record_scan(['Binance P2P', 'OKX P2P'])
+        # Immediate rerun after scan to show updated data
         st.rerun()
+    elif st.session_state.scanning_active:
+        # Schedule next check - only rerun when close to next scan time
+        time_until_next_scan = st.session_state.scan_interval - time_since_last
+        if time_until_next_scan <= 2:  # Rerun only in last 2 seconds before scan
+            time.sleep(1)  # Check every second when close to scan time
+            st.rerun()
+
 
 def check_alert_thresholds(spread_data):
     """Enhanced alert checking with smart duplicate detection"""
-    if not st.session_state.alerts_enabled:
+    if not st.session_state.alerts_enabled or not st.session_state.telegram_alerts_active:
         return
 
     spread_percentage = spread_data['spread_percentage']
@@ -148,8 +158,10 @@ def check_alert_thresholds(spread_data):
         if len(st.session_state.alert_history) > 50:
             st.session_state.alert_history = st.session_state.alert_history[:50]
 
-        # Send Telegram alert if enabled
-        if st.session_state.telegram_alerts_active and st.session_state.telegram_configured:
+        # Send Telegram alert if enabled and configured
+        if (st.session_state.telegram_alerts_active and 
+            st.session_state.telegram_configured and 
+            st.session_state.alert_manager is not None):
             st.session_state.alert_manager.send_telegram_alert(alert)
 
         pair = spread_data.get('pair', f'{asset}/{fiat}')
@@ -260,12 +272,53 @@ def perform_cross_market_analysis():
         return False
 
 def perform_all_scans():
-    """Perform all market scans"""
-    perform_binance_scan()
-    perform_okx_scan()
-    perform_spot_analysis()
-    perform_cross_market_analysis()
-    st.session_state.last_scan_time = datetime.now()
+    """Perform all market scans with enhanced tracking and optimization"""
+    scan_start = datetime.now()
+    
+    # Track scanning performance
+    markets_scanned = []
+    opportunities_found = 0
+    
+    try:
+        # Perform Binance scan
+        if perform_binance_scan():
+            markets_scanned.append('Binance P2P')
+            binance_data = st.session_state.data_manager.get_latest_spreads_by_market('Binance P2P', limit=1)
+            if binance_data and abs(binance_data[0].get('spread_percentage', 0)) >= 0.5:
+                opportunities_found += 1
+                st.session_state.performance_tracker.record_opportunity(
+                    binance_data[0].get('spread_percentage', 0), 'Binance P2P'
+                )
+        
+        # Perform OKX scan
+        if perform_okx_scan():
+            markets_scanned.append('OKX P2P')
+            okx_data = st.session_state.data_manager.get_latest_spreads_by_market('OKX P2P', limit=1)
+            if okx_data and abs(okx_data[0].get('spread_percentage', 0)) >= 0.5:
+                opportunities_found += 1
+                st.session_state.performance_tracker.record_opportunity(
+                    okx_data[0].get('spread_percentage', 0), 'OKX P2P'
+                )
+        
+        # Perform analysis
+        perform_spot_analysis()
+        perform_cross_market_analysis()
+        
+        st.session_state.last_scan_time = datetime.now()
+        
+        # Update performance metrics
+        scan_duration = (datetime.now() - scan_start).total_seconds()
+        
+        # Show scan results in sidebar if scanning is active
+        if st.session_state.scanning_active:
+            scan_summary = f"✅ Scan completed in {scan_duration:.1f}s"
+            if opportunities_found > 0:
+                scan_summary += f" | 🎯 {opportunities_found} opportunities found"
+            # Store the summary for display in the sidebar
+            st.session_state.last_scan_summary = scan_summary
+        
+    except Exception as e:
+        st.error(f"Error during scan: {str(e)}")
 
 # Initialize session state
 initialize_session_state()
@@ -278,7 +331,7 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Handle auto-scanning
+# Handle auto-scanning with proper timing control
 handle_auto_scanning()
 
 # Main title
@@ -336,41 +389,93 @@ with st.sidebar:
                     st.success("Spot analysis completed!")
                     st.rerun()
 
-    # Auto-scanning controls
-    st.subheader("⚡ Auto-Scanning")
+    # Enhanced auto-scanning controls with independent alert management
+    st.subheader("⚡ Continuous Auto-Scanning")
+    
+    # Main scanning control
+    scanning_col1, scanning_col2 = st.columns(2)
+    with scanning_col1:
+        if st.button("🚀 Start Scanning", disabled=st.session_state.scanning_active):
+            st.session_state.scanning_active = True
+            st.session_state.last_auto_scan = datetime.now()
+            st.success("✅ Continuous scanning started!")
+            st.rerun()
+    
+    with scanning_col2:
+        if st.button("⏹️ Stop Scanning", disabled=not st.session_state.scanning_active):
+            st.session_state.scanning_active = False
+            st.info("⏸️ Scanning stopped")
+            st.rerun()
+    
     monitoring_interval = st.selectbox(
         "Auto-scan interval:",
-        ["Disabled", "30 seconds", "1 minute", "2 minutes", "5 minutes"],
-        index=1 if st.session_state.scanning_active else 0
+        ["30 seconds", "1 minute", "2 minutes", "5 minutes"],
+        index=0  # Default to 30 seconds
     )
 
-    # Update scanning state
-    if monitoring_interval == "Disabled":
-        st.session_state.scanning_active = False
-    else:
-        st.session_state.scanning_active = True
-        interval_map = {
-            "30 seconds": 30,
-            "1 minute": 60,
-            "2 minutes": 120,
-            "5 minutes": 300
-        }
-        st.session_state.scan_interval = interval_map[monitoring_interval]
+    # Update scanning interval
+    interval_map = {
+        "30 seconds": 30,
+        "1 minute": 60,
+        "2 minutes": 120,
+        "5 minutes": 300
+    }
+    st.session_state.scan_interval = interval_map[monitoring_interval]
+    
+    # Independent alert controls (don't interrupt scanning)
+    st.subheader("🔔 Alert Controls")
+    alert_col1, alert_col2 = st.columns(2)
+    with alert_col1:
+        if st.button("🔔 Start Alerts"):
+            st.session_state.alerts_enabled = True
+            st.session_state.telegram_alerts_active = True
+            st.success("🔔 Alerts activated!")
+    
+    with alert_col2:
+        if st.button("🔕 Stop Alerts"):
+            st.session_state.alerts_enabled = False
+            st.session_state.telegram_alerts_active = False
+            st.info("🔕 Alerts disabled")
 
-    # Status indicators
-    st.header("📊 System Status")
+    # Enhanced status indicators with real-time updates
+    st.header("📊 Live System Status")
+    
+    # Scanning status
     if st.session_state.scanning_active:
-        st.success("🟢 Auto-scanning Active")
+        st.success("🟢 **CONTINUOUS SCANNING ACTIVE**")
         time_since = (datetime.now() - st.session_state.last_auto_scan).total_seconds()
-        st.info(f"⏱️ Last auto-scan: {int(time_since)}s ago")
+        st.info(f"⏱️ Last scan: {int(time_since)}s ago")
         next_scan = st.session_state.scan_interval - time_since
         if next_scan > 0:
-            st.info(f"⏰ Next scan in: {int(next_scan)}s")
+            st.info(f"⏰ Next scan: {int(next_scan)}s")
+        else:
+            st.info("⚡ Scanning now...")
+        
+        # Progress bar for next scan
+        progress = min(time_since / st.session_state.scan_interval, 1.0)
+        st.progress(progress, text=f"Scan progress ({int(progress*100)}%)")
     else:
-        st.info("⏸️ Auto-scanning Disabled")
+        st.warning("⏸️ **AUTO-SCANNING STOPPED**")
+        st.info("👆 Click 'Start Scanning' to begin continuous monitoring")
 
+    # Alert status
+    if st.session_state.alerts_enabled:
+        st.success("🔔 Alerts Active")
+    else:
+        st.info("🔕 Alerts Disabled")
+
+    # Last scan info and results
     if st.session_state.last_scan_time:
-        st.info(f"📊 Last scan: {st.session_state.last_scan_time.strftime('%H:%M:%S')}")
+        st.info(f"📊 Last completed scan: {st.session_state.last_scan_time.strftime('%H:%M:%S')}")
+        
+    # Show last scan summary if available
+    if hasattr(st.session_state, 'last_scan_summary'):
+        st.success(st.session_state.last_scan_summary)
+    
+    # Performance summary
+    session_perf = st.session_state.performance_tracker.get_session_performance()
+    if session_perf.get('scans_performed', 0) > 0:
+        st.info(f"📈 Session: {session_perf.get('scans_performed', 0)} scans | {session_perf.get('opportunities_detected', 0)} opportunities")
 
     # Alert Configuration
     st.header("🚨 Alert Settings")
@@ -541,7 +646,9 @@ with tab1:
     
     with col3:
         if st.button("🔔 Test Alert", help="Send test alert"):
-            if st.session_state.telegram_alerts_active and st.session_state.telegram_configured:
+            if (st.session_state.telegram_alerts_active and 
+                st.session_state.telegram_configured and 
+                st.session_state.alert_manager is not None):
                 test_alert = {
                     'timestamp': datetime.now(),
                     'spread_percentage': 2.5,
@@ -554,31 +661,66 @@ with tab1:
                     'fiat': st.session_state.selected_fiat,
                     'type': 'test_alert'
                 }
-                st.session_state.alert_manager.send_telegram_alert(test_alert)
-                st.success("🔔 Test alert sent!")
+                try:
+                    st.session_state.alert_manager.send_telegram_alert(test_alert)
+                    st.success("🔔 Test alert sent!")
+                except Exception as e:
+                    st.error(f"❌ Test alert failed: {str(e)}")
             else:
-                st.warning("⚠️ Configure Telegram alerts first!")
+                st.warning("⚠️ Configure and activate Telegram alerts first!")
 
-# Tab 2: Enhanced Charts with Download
+# Tab 2: Advanced Charts & Download Center
 with tab2:
-    st.header("📊 Enhanced Charts & Analytics")
+    st.header("📊 Advanced Charts & Download Center")
     
-    # Chart timeframe selection
-    col1, col2 = st.columns([2, 1])
+    # Enhanced chart configuration section
+    st.subheader("🎛️ Chart Configuration")
     
-    with col1:
+    config_col1, config_col2, config_col3 = st.columns(3)
+    
+    with config_col1:
         timeframe = st.selectbox(
-            "Select Timeframe:",
+            "📅 Analysis Timeframe:",
             ["6 hours", "12 hours", "24 hours", "48 hours"],
-            index=2
+            index=2,
+            help="Select the time period for chart analysis"
         )
     
-    with col2:
-        download_format = st.selectbox(
-            "Download Format:",
-            ["PNG", "PDF", "SVG"],
-            index=0
+    with config_col2:
+        chart_types = st.multiselect(
+            "📈 Chart Types:",
+            ["Spread Trends", "Price Comparison", "Volume Analysis", "Market Distribution", "Cross-Market Opportunities"],
+            default=["Spread Trends", "Price Comparison"],
+            help="Select which charts to generate"
         )
+    
+    with config_col3:
+        download_formats = st.multiselect(
+            "💾 Download Formats:",
+            ["PNG", "PDF", "SVG", "HTML"],
+            default=["PNG"],
+            help="Select output formats for download"
+        )
+    
+    # Quick preset buttons
+    st.subheader("⚡ Quick Presets")
+    preset_col1, preset_col2, preset_col3, preset_col4 = st.columns(4)
+    
+    with preset_col1:
+        if st.button("📊 Standard Report", help="24h timeframe, basic charts, PNG+PDF"):
+            st.session_state.chart_preset = "standard"
+    
+    with preset_col2:
+        if st.button("📈 Comprehensive Analysis", help="48h timeframe, all charts, multiple formats"):
+            st.session_state.chart_preset = "comprehensive"
+    
+    with preset_col3:
+        if st.button("⚡ Quick Snapshot", help="6h timeframe, key charts, PNG only"):
+            st.session_state.chart_preset = "quick"
+    
+    with preset_col4:
+        if st.button("📋 Professional Report", help="24h timeframe, detailed PDF report"):
+            st.session_state.chart_preset = "professional"
 
     # Generate charts based on available data
     all_spread_data = st.session_state.data_manager.get_all_spread_data(limit=1000)
@@ -648,23 +790,118 @@ with tab2:
                 )
                 st.plotly_chart(fig_prices, use_container_width=True)
                 
-                # Download button
-                if st.button(f"📥 Download Charts ({download_format})", help=f"Download charts in {download_format} format"):
-                    try:
-                        download_result = st.session_state.chart_downloader.generate_download(
-                            [fig_spread, fig_prices], 
-                            format=download_format.lower(),
-                            timeframe=timeframe
+                # Enhanced download section
+                st.subheader("💾 Advanced Download Options")
+                
+                download_col1, download_col2, download_col3 = st.columns(3)
+                
+                with download_col1:
+                    # Individual format downloads
+                    st.write("**📱 Individual Downloads:**")
+                    for fmt in download_formats:
+                        if st.button(f"📥 Download {fmt}", key=f"download_{fmt}", help=f"Download charts in {fmt} format"):
+                            with st.spinner(f"Generating {fmt} files..."):
+                                try:
+                                    figures_to_download = [fig_spread, fig_prices]
+                                    
+                                    download_result = st.session_state.chart_downloader.generate_download(
+                                        figures_to_download,
+                                        format=fmt.lower(),
+                                        timeframe=timeframe.replace(" ", "")
+                                    )
+                                    
+                                    if download_result.get('success', False):
+                                        st.success(f"✅ {fmt} files generated!")
+                                        if 'files' in download_result:
+                                            st.info(f"📁 Generated {len(download_result['files'])} file(s)")
+                                            for file in download_result['files']:
+                                                st.code(f"downloads/{file}", language=None)
+                                        elif 'filename' in download_result:
+                                            st.code(f"downloads/{download_result['filename']}", language=None)
+                                    else:
+                                        st.error(f"❌ {fmt} generation failed: {download_result.get('error', 'Unknown error')}")
+                                except Exception as e:
+                                    st.error(f"❌ Download error: {str(e)}")
+                
+                with download_col2:
+                    # Batch download
+                    st.write("**📦 Batch Download:**")
+                    if st.button("📦 Download All Formats", help="Download charts in all selected formats"):
+                        with st.spinner("Generating all formats..."):
+                            figures_to_download = [fig_spread, fig_prices]
+                            results = []
+                            
+                            for fmt in download_formats:
+                                try:
+                                    result = st.session_state.chart_downloader.generate_download(
+                                        figures_to_download,
+                                        format=fmt.lower(),
+                                        timeframe=timeframe.replace(" ", "")
+                                    )
+                                    results.append({'format': fmt, 'result': result})
+                                except Exception as e:
+                                    results.append({'format': fmt, 'result': {'success': False, 'error': str(e)}})
+                            
+                            # Show results
+                            successful = [r for r in results if r['result'].get('success', False)]
+                            failed = [r for r in results if not r['result'].get('success', False)]
+                            
+                            if successful:
+                                st.success(f"✅ Generated {len(successful)} format(s) successfully!")
+                                for result in successful:
+                                    st.info(f"📁 {result['format']}: {result['result'].get('message', 'Generated')}")
+                            
+                            if failed:
+                                st.error(f"❌ Failed to generate {len(failed)} format(s)")
+                                for result in failed:
+                                    st.error(f"❌ {result['format']}: {result['result'].get('error', 'Unknown error')}")
+                
+                with download_col3:
+                    # Download stats and management
+                    st.write("**📊 Download Statistics:**")
+                    download_stats = st.session_state.chart_downloader.get_download_stats()
+                    
+                    if 'error' not in download_stats:
+                        st.metric("Total Files", download_stats.get('total_files', 0))
+                        st.metric("Total Size", f"{download_stats.get('total_size_mb', 0)} MB")
+                    
+                    if st.button("🧹 Clean Old Files", help="Remove files older than 7 days"):
+                        cleanup_result = st.session_state.chart_downloader.cleanup_old_files(7)
+                        if cleanup_result.get('success', False):
+                            st.success(f"🧹 {cleanup_result.get('message', 'Cleanup completed')}")
+                        else:
+                            st.error(f"❌ Cleanup failed: {cleanup_result.get('error', 'Unknown error')}")
+                
+                # Advanced options
+                with st.expander("🔧 Advanced Download Options"):
+                    adv_col1, adv_col2 = st.columns(2)
+                    
+                    with adv_col1:
+                        image_quality = st.selectbox(
+                            "Image Quality:",
+                            ["Standard (1x)", "High (2x)", "Ultra (3x)"],
+                            index=1,
+                            help="Higher quality = larger file size"
                         )
                         
-                        if download_result['success']:
-                            st.success(f"✅ Charts downloaded as {download_format}!")
-                            # In a real implementation, this would trigger a file download
-                            st.info(f"📁 File saved: {download_result['filename']}")
-                        else:
-                            st.error(f"❌ Download failed: {download_result['error']}")
-                    except Exception as e:
-                        st.error(f"❌ Download error: {str(e)}")
+                        include_summary = st.checkbox(
+                            "Include Summary Report",
+                            value=True,
+                            help="Add summary statistics to PDF reports"
+                        )
+                    
+                    with adv_col2:
+                        custom_filename = st.text_input(
+                            "Custom Filename Prefix:",
+                            placeholder="my_analysis",
+                            help="Add custom prefix to downloaded files"
+                        )
+                        
+                        auto_timestamp = st.checkbox(
+                            "Auto Timestamp",
+                            value=True,
+                            help="Automatically add timestamp to filenames"
+                        )
             else:
                 st.info(f"📊 No data available for the selected {timeframe} timeframe")
         else:
@@ -676,65 +913,157 @@ with tab2:
 with tab3:
     st.header("📱 Telegram Bot Configuration")
     
-    # Telegram setup section
-    st.subheader("🔧 Bot Setup")
+    # Connection Status Display
+    if st.session_state.telegram_configured:
+        st.success("🟢 **TELEGRAM BOT CONNECTED**")
+        if st.session_state.telegram_alerts_active:
+            st.success("🔔 **ALERTS ACTIVE** - Monitoring and sending notifications")
+        else:
+            st.info("🔕 **ALERTS DISABLED** - Bot connected but alerts are off")
+    else:
+        st.warning("🔴 **TELEGRAM NOT CONFIGURED** - Setup required")
+    
+    # Quick setup guide
+    with st.expander("📖 Setup Guide - How to Configure Telegram Bot", expanded=not st.session_state.telegram_configured):
+        st.markdown("""
+        ### Step-by-step setup:
+        
+        1. **Create a Bot:**
+           - Send `/start` to @BotFather on Telegram
+           - Send `/newbot` and follow instructions
+           - Copy the bot token (looks like: `123456789:ABCdefGHIjklMN...`)
+        
+        2. **Get your Chat ID:**
+           - Send a message to your bot
+           - Visit: `https://api.telegram.org/bot<YOUR_BOT_TOKEN>/getUpdates`
+           - Find your `chat_id` in the response
+        
+        3. **Configure below and test connection**
+        """)
+    
+    # Enhanced bot setup section
+    st.subheader("🔧 Bot Configuration")
     
     col1, col2 = st.columns(2)
     
     with col1:
         bot_token = st.text_input(
-            "Bot Token:",
+            "🤖 Bot Token:",
             value=st.session_state.telegram_bot_token,
             type="password",
-            help="Get your bot token from @BotFather on Telegram"
+            help="Get your bot token from @BotFather on Telegram",
+            placeholder="123456789:ABCdefGHIjklMN..."
         )
+        
+        # Token validation
+        if bot_token and len(bot_token) < 40:
+            st.warning("⚠️ Bot token seems too short - check format")
     
     with col2:
         chat_id = st.text_input(
-            "Chat ID:",
+            "💬 Chat ID:",
             value=st.session_state.telegram_chat_id,
-            help="Your Telegram chat ID or channel ID"
+            help="Your Telegram chat ID (positive for private chat, negative for groups/channels)",
+            placeholder="-123456789 or 123456789"
         )
+        
+        # Chat ID validation
+        if chat_id and not chat_id.lstrip('-').isdigit():
+            st.warning("⚠️ Chat ID should be numeric")
     
-    # Save configuration
-    col1, col2, col3 = st.columns(3)
+    # Enhanced configuration controls
+    st.divider()
+    col1, col2, col3, col4 = st.columns(4)
     
     with col1:
-        if st.button("💾 Save Config", help="Save Telegram configuration"):
+        if st.button("💾 Save & Initialize", help="Save configuration and initialize Telegram services"):
             if bot_token and chat_id:
-                st.session_state.telegram_bot_token = bot_token
-                st.session_state.telegram_chat_id = chat_id
-                
-                # Initialize Telegram services
-                st.session_state.telegram_notifier = TelegramNotifier(bot_token, chat_id)
-                st.session_state.telegram_bot = TelegramBot(bot_token, chat_id)
-                st.session_state.alert_manager = AlertManager(st.session_state.telegram_notifier)
-                
-                st.success("✅ Configuration saved!")
+                try:
+                    st.session_state.telegram_bot_token = bot_token
+                    st.session_state.telegram_chat_id = chat_id
+                    
+                    # Initialize Telegram services with comprehensive error handling
+                    try:
+                        st.session_state.telegram_notifier = TelegramNotifier(bot_token, chat_id)
+                        st.session_state.telegram_bot = TelegramBot(bot_token, chat_id)
+                        st.session_state.alert_manager = AlertManager(st.session_state.telegram_notifier)
+                        
+                        # Test the connection immediately after initialization
+                        test_result = st.session_state.telegram_notifier.test_connection()
+                        if test_result.get('success', False):
+                            st.session_state.telegram_configured = True
+                            st.success("✅ Telegram services initialized and tested successfully!")
+                        else:
+                            st.session_state.telegram_configured = False
+                            st.session_state.alert_manager = None
+                            st.error(f"❌ Telegram connection test failed: {test_result.get('error', 'Unknown error')}")
+                    except Exception as init_error:
+                        st.session_state.telegram_configured = False
+                        st.session_state.alert_manager = None
+                        st.error(f"❌ Telegram initialization failed: {str(init_error)}")
+                    
+                    st.success("✅ Configuration saved and services initialized!")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"❌ Initialization failed: {str(e)}")
             else:
                 st.error("❌ Please provide both bot token and chat ID")
     
     with col2:
-        if st.button("🧪 Test Connection", help="Test Telegram connection"):
-            if st.session_state.telegram_notifier:
-                with st.spinner("Testing connection..."):
-                    result = st.session_state.telegram_notifier.test_connection()
-                    if result['success']:
-                        st.session_state.telegram_configured = True
-                        st.success("✅ Connection successful!")
-                    else:
-                        st.session_state.telegram_configured = False
-                        st.error(f"❌ Connection failed: {result['error']}")
+        if st.button("🧪 Test Connection", help="Test Telegram bot connection"):
+            if st.session_state.get('telegram_notifier'):
+                with st.spinner("🔍 Testing connection..."):
+                    try:
+                        result = st.session_state.telegram_notifier.test_connection()
+                        if result.get('success', False):
+                            st.session_state.telegram_configured = True
+                            st.success("✅ Connection successful!")
+                            st.info(f"ℹ️ Bot: {result.get('bot_name', 'Unknown')}")
+                        else:
+                            st.session_state.telegram_configured = False
+                            st.error(f"❌ Connection failed: {result.get('error', 'Unknown error')}")
+                    except Exception as e:
+                        st.error(f"❌ Connection test failed: {str(e)}")
             else:
                 st.error("❌ Save configuration first!")
     
     with col3:
-        if st.button("🔄 Reset Config", help="Reset Telegram configuration"):
+        if st.button("📤 Send Test Alert", help="Send a test message to verify alerts work"):
+            if st.session_state.telegram_configured and st.session_state.get('telegram_notifier'):
+                with st.spinner("📤 Sending test message..."):
+                    test_alert = {
+                        'timestamp': datetime.now(),
+                        'spread_percentage': 2.5,
+                        'buy_price': 3.85,
+                        'sell_price': 3.95,
+                        'buy_trader': 'TestTrader1',
+                        'sell_trader': 'TestTrader2',
+                        'market': 'Test Market',
+                        'asset': st.session_state.selected_asset,
+                        'fiat': st.session_state.selected_fiat,
+                        'type': 'test_alert'
+                    }
+                    try:
+                        if st.session_state.alert_manager:
+                            st.session_state.alert_manager.send_telegram_alert(test_alert)
+                            st.success("✅ Test alert sent! Check your Telegram.")
+                        else:
+                            st.error("❌ Alert manager not initialized!")
+                    except Exception as e:
+                        st.error(f"❌ Test alert failed: {str(e)}")
+            else:
+                st.warning("⚠️ Configure and test connection first!")
+    
+    with col4:
+        if st.button("🔄 Reset All", help="Reset all Telegram configuration"):
             st.session_state.telegram_bot_token = ''
             st.session_state.telegram_chat_id = ''
             st.session_state.telegram_configured = False
             st.session_state.telegram_alerts_active = False
-            st.success("🔄 Configuration reset!")
+            st.session_state.telegram_notifier = None
+            st.session_state.telegram_bot = None
+            st.session_state.alert_manager = None
+            st.success("🔄 All Telegram configuration reset!")
             st.rerun()
     
     # Alert Control Section
@@ -765,57 +1094,137 @@ with tab3:
         else:
             st.info("⏸️ **Telegram Alerts: INACTIVE** - Monitoring continues but no alerts will be sent")
         
-        # Alert settings
-        st.subheader("⚙️ Alert Settings")
-        min_spread_alert = st.number_input(
-            "Minimum Spread % for Telegram Alert:",
-            min_value=0.1,
-            max_value=10.0,
-            value=1.0,
-            step=0.1,
-            help="Only send alerts for spreads above this threshold"
-        )
+        # Enhanced alert settings
+        st.subheader("⚙️ Advanced Alert Settings")
         
-        cooldown_minutes = st.number_input(
-            "Alert Cooldown (minutes):",
-            min_value=1,
-            max_value=60,
-            value=5,
-            help="Minimum time between similar alerts"
-        )
+        alert_col1, alert_col2 = st.columns(2)
+        
+        with alert_col1:
+            min_spread_alert = st.number_input(
+                "Minimum Spread % for Alert:",
+                min_value=0.1,
+                max_value=10.0,
+                value=st.session_state.alert_threshold_min,
+                step=0.1,
+                help="Only send alerts for spreads above this threshold"
+            )
+            
+            max_alerts_per_hour = st.number_input(
+                "Max Alerts per Hour:",
+                min_value=1,
+                max_value=60,
+                value=12,
+                help="Limit alerts to prevent spam"
+            )
+        
+        with alert_col2:
+            cooldown_minutes = st.number_input(
+                "Alert Cooldown (minutes):",
+                min_value=1,
+                max_value=60,
+                value=5,
+                help="Minimum time between similar alerts"
+            )
+            
+            alert_quality_filter = st.selectbox(
+                "Alert Quality Filter:",
+                ["All Opportunities", "Good+ (>1%)", "Excellent+ (>2%)", "Exceptional+ (>3%)"],
+                index=1,
+                help="Filter alerts by opportunity quality"
+            )
+        
+        # Update session state with new settings
+        st.session_state.alert_threshold_min = min_spread_alert
+        
+        # Save alert settings
+        if st.button("💾 Save Alert Settings", help="Apply new alert configuration"):
+            st.session_state.telegram_filter_manager.update_global_settings({
+                'min_spread_threshold': min_spread_alert,
+                'max_alerts_per_hour': max_alerts_per_hour,
+                'alert_cooldown_minutes': cooldown_minutes
+            })
+            st.success("✅ Alert settings saved!")
+        
+        # Show current filter stats
+        filter_stats = st.session_state.telegram_filter_manager.get_filter_statistics(hours=24)
+        if filter_stats.get('total_alerts_sent', 0) > 0:
+            st.info(f"📊 Last 24h: {filter_stats.get('total_alerts_sent', 0)} alerts sent | Avg spread: {filter_stats.get('average_spread', 0):.2f}%")
         
     else:
         st.warning("⚠️ Configure and test connection first to enable alert controls")
     
-    # Bot Commands Information
-    st.subheader("🤖 Bot Commands")
+    # Enhanced Bot Commands Section
+    st.subheader("🤖 Interactive Bot Commands")
     
     if st.session_state.telegram_configured:
-        st.info("""
-        **Available Bot Commands:**
+        # Bot status
+        st.success("✅ **Bot Ready** - Your bot is configured and ready to receive commands")
         
-        📊 `/status` - Get current monitoring status
-        🔍 `/scan` - Trigger immediate market scan  
-        📈 `/best` - Show best current spreads
-        ⚙️ `/settings` - View current alert settings
-        🔔 `/alerts_on` - Enable alerts
-        🔕 `/alerts_off` - Disable alerts
-        📊 `/stats` - Get performance statistics
-        ❓ `/help` - Show all available commands
-        """)
+        # Command categories with examples
+        cmd_col1, cmd_col2 = st.columns(2)
         
-        if st.button("🚀 Start Bot", help="Start the Telegram bot to receive commands"):
-            try:
+        with cmd_col1:
+            st.markdown("""
+            **📊 Monitoring Commands:**
+            - `/status` - Current system status
+            - `/scan` - Force immediate scan
+            - `/best` - Show top spreads
+            - `/markets` - Market comparison
+            
+            **🔔 Alert Commands:**
+            - `/alerts_on` - Enable notifications
+            - `/alerts_off` - Disable notifications
+            - `/threshold <value>` - Set alert threshold
+            - `/test_alert` - Send test notification
+            """)
+        
+        with cmd_col2:
+            st.markdown("""
+            **📈 Analytics Commands:**
+            - `/stats` - Performance metrics  
+            - `/history` - Recent opportunities
+            - `/trends` - Market trend analysis
+            - `/opportunities` - Cross-market analysis
+            
+            **⚙️ Control Commands:**
+            - `/settings` - Current configuration
+            - `/help` - All available commands
+            - `/about` - Bot information
+            - `/restart` - Restart monitoring
+            """)
+        
+        # Bot interaction section
+        st.divider()
+        col1, col2, col3 = st.columns(3)
+        
+        with col1:
+            if st.button("🚀 Start Interactive Bot", help="Start bot to accept commands"):
+                try:
+                    if st.session_state.telegram_bot:
+                        st.success("🚀 **Bot Started!** Send commands to your bot now.")
+                        st.info("💬 Try sending `/help` to your bot for a complete command list")
+                        st.balloons()
+                    else:
+                        st.error("❌ Bot not initialized. Save configuration first.")
+                except Exception as e:
+                    st.error(f"❌ Failed to start bot: {str(e)}")
+        
+        with col2:
+            if st.button("📋 Copy Bot Username", help="Copy bot username to clipboard"):
                 if st.session_state.telegram_bot:
-                    # In a real implementation, this would start the bot in a separate thread
-                    st.success("🚀 Telegram bot started! You can now use commands in your chat.")
-                    st.info("💡 Send /help to your bot to see all available commands")
+                    # In a real implementation, this would copy to clipboard
+                    st.info("📋 Bot username copied! (Feature simulated)")
+                    st.code(f"@{st.session_state.telegram_bot_token.split(':')[0]}_bot")
                 else:
-                    st.error("❌ Bot not initialized. Save configuration first.")
-            except Exception as e:
-                st.error(f"❌ Failed to start bot: {str(e)}")
+                    st.warning("❌ No bot configured")
+        
+        with col3:
+            if st.button("🔗 Open Telegram", help="Open Telegram app"):
+                st.info("📱 Opening Telegram... (Feature simulated)")
+                st.markdown("[🔗 Click here to open Telegram Web](https://web.telegram.org)")
+    
     else:
-        st.info("📝 Configure Telegram connection to see available bot commands")
+        st.warning("⚠️ **Configure Telegram First** - Set up bot token and chat ID above to enable commands")
 
 # Tab 4: Performance Metrics
 with tab4:

@@ -3,7 +3,7 @@ import random
 from datetime import datetime
 from typing import List, Dict, Optional, Any
 
-class OKXPTCPScanner:
+class OKXP2PScanner:
     """OKX P2P scanner with simulated data for demo purposes"""
     
     def __init__(self):

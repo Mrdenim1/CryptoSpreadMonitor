@@ -136,6 +136,21 @@ class DataManager:
             print(f"Error getting cross-market opportunities: {e}")
             return []
     
+    def get_all_spread_data(self, limit: int = 1000) -> List[Dict]:
+        """Get all spread data with optional limit"""
+        try:
+            # Sort by timestamp (most recent first) and limit results
+            sorted_data = sorted(
+                self.spread_data,
+                key=lambda x: x.get('timestamp', ''),
+                reverse=True
+            )
+            
+            return sorted_data[:limit]
+        except Exception as e:
+            print(f"Error getting all spread data: {e}")
+            return []
+    
     def get_market_statistics(self, hours: int = 24) -> Dict[str, Any]:
         """Get comprehensive market statistics"""
         try:
