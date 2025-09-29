@@ -1,0 +1,8 @@
+{
+  "telegram_enabled": false,
+  "min_spread_threshold": 1.0,
+  "max_spread_threshold": 10.0,
+  "cooldown_minutes": 5,
+  "duplicate_prevention": true,
+  "cross_market_alerts": true
+}
